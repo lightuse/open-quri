@@ -1,5 +1,142 @@
 # open-quri
 
+## 最終課題での取り組み
+
+東京大学松尾・岩澤研究室「AIエンジニアリング実践講座 2026」最終課題 PJT01 の成果物です。元の open-quri の説明は、この節の後の「[いま動かせるもの](#いま動かせるもの)」から始まります。
+
+**教材チャットの回答の手順を変え、安価なモデル（Amazon Nova Lite）でも、教材にもとづく回答を出典つきで速く返せるようにしました。**
+
+| 同じ 22 問を 3 回ずつ（Nova Lite、東京リージョン） | 元の方式 | 追加した方式 |
+|---|---|---|
+| 正しい回答（平均） | 3.3 問 | **16.0 問** |
+| 誤った回答（平均） | 12.0 問 | **1.0 問** |
+| 受講者に見える出典が出た | 34/66 | **61/66** |
+| 最初の文字が出るまで（中央値） | 1.16 秒 | **0.43 秒** |
+| 1 問あたりの費用（回答のモデルの分） | 約 0.00062 ドル | **約 0.00025 ドル** |
+
+採点は、基準を先に決め、方式名を隠して AI が行いました。人による採点との一致はまだ確かめていません。残りの「一部正しい」回答や 95 パーセンタイルの値は、[設計書](docs/superpowers/specs/2026-12-20-retrieval-first-answer-design.md)にあります。
+
+### ① 取り組んだテーマと内容
+
+**テーマ 2「RAG の応答品質・速度・コストの最適化」**を選びました。年間 20 万人規模で使うには安価なモデルが必要ですが、モデルを替えるだけでは使いものにならなかったためです。
+
+- **本番と同じモデル（GPT-5.6 Luna）は、遅く、エラーも出た。** 手元の環境で、元の方式に 22 問を送ると、最初の文字まで中央値で 8.17 秒かかり、3 問は回答エラーになりました
+- **Nova Lite に替えると速く安くなるが、正しい回答は 22 問中 3.3 問に減った。** 出典が出ない、検索せずに作り話をする、内部の記号が本文に出る、という失敗が目立ちました
+
+元の方式は、検索するかどうか、何を根拠にしたかの申告まで、モデルに任せています。小さなモデルはこの手順を守りきれません。そこで、手順はアプリが決め、モデルには「渡された資料で答えること」だけを任せる方式にしました。
+
+### ② 追加・改善した機能
+
+**先に検索してから 1 回で答える方式（`ANSWER_FLOW=retrieval_first`）**
+
+```mermaid
+flowchart LR
+    Q[質問] --> K[キーワード検索]
+    Q --> V[ベクトル検索]
+    K --> M[上位 8 件を選び<br/>番号を付ける]
+    V --> M
+    M --> L[モデルを 1 回だけ呼ぶ]
+    L --> C[本文の番号を読み取り<br/>出典に変える]
+    C --> A[回答と出典]
+```
+
+- 質問に「第3回」などとあれば、その回の教材を優先します。その回の教材がなければ、ほかの回の内容で答えず「ない」と伝えます
+- 根拠が講義の文字起こしだけのときは、配布資料では確かめられないという断りを回答の末尾に付けます
+- 検索に失敗したときは、一般知識で補わず、教材を参照できなかったと伝えます
+
+**Amazon Bedrock への対応（`LLM_PROVIDER=bedrock`）**
+
+- 回答は Amazon Nova、質問と教材の埋め込みは Amazon Titan で動きます。AWS のログインを使うので、API キーは要りません
+- 配布された教材索引を残したまま、Titan 用の索引を別のファイルに作るコマンドを追加しました
+- Nova が本文に書く思考の文章（`<thinking>`）を、受講者に見せないように取り除きます
+
+**方式を比べる測定の道具（`evaluate_answers.py`）**
+
+- 同じ質問を繰り返し送り、方式名を隠した採点用の文書を作り、結果を集計します。プロンプトやモデルを変えたときの比較にも使えます
+
+### ③ 起動手順
+
+画面だけを見る場合は、元と同じく `pnpm install` と `pnpm dev:mock` で起動します。API キーも教材も要りません。
+
+教材チャットを Bedrock で動かす手順は次のとおりです。必要なツールは「[必要なもの](#必要なもの)」を参照してください。**元の手順に 3 と 4 が加わり、5 の設定が変わります。**
+
+1. 依存を入れる
+
+   ```bash
+   git clone https://github.com/lightuse/open-quri.git
+   cd open-quri
+   pnpm install
+   ```
+
+2. 講座で配布された `data/` を `apps/demo-api/` に置く（教材と索引は、このリポジトリに含めていません）
+
+3. AWS にログインする
+
+   ```bash
+   aws sso login --profile <プロファイル名>
+   ```
+
+4. Titan 用の索引を作る（9,307 件で約 15 分。最初の 1 回だけ）
+
+   ```bash
+   cd apps/demo-api
+   LLM_PROVIDER=bedrock AWS_PROFILE=<プロファイル名> uv run python scripts/reembed_index.py \
+     --source data/index.sqlite --output data/index.bedrock.sqlite
+   cd ../..
+   ```
+
+5. `apps/demo-api/.env` を作り、次を書く
+
+   ```bash
+   LLM_PROVIDER=bedrock
+   AWS_PROFILE=<プロファイル名>
+   AWS_REGION=ap-northeast-1
+   ANSWER_AGENT_MODEL_NAME=amazon.nova-lite-v1:0
+   ANSWER_FLOW=retrieval_first
+   INDEX_DB_PATH=data/index.bedrock.sqlite
+   ```
+
+6. `pnpm dev` を実行し、http://localhost:5173 を開く
+
+元の方式と比べるときは `ANSWER_FLOW=agent` にします。OpenAI でも、元の設定に `ANSWER_FLOW=retrieval_first` を足せば新しい方式で動きます。うまく動かないときは、[demo-api の README](apps/demo-api/README.md#amazon-bedrock-で動かす)に症状ごとの対処があります。
+
+### ④ 元の open-quri からの主な変更点
+
+| 変更 | 場所 |
+|---|---|
+| 先に検索してから答える手順、出典の番号の読み取り | [`packages/chat-core`](packages/chat-core/src/quri_chat_core/infrastructure/retrieval_first_engine.py) |
+| キーワードと意味の近さを合わせた検索 | [`hybrid_material_search.py`](apps/demo-api/src/infrastructure/retrieval/hybrid_material_search.py) |
+| Bedrock の回答モデルと埋め込み、思考の文章の除去 | [`apps/demo-api/src/infrastructure`](apps/demo-api/src/infrastructure) |
+| 索引の作り直し | [`reembed_index.py`](apps/demo-api/scripts/reembed_index.py) |
+| 測定の道具と質問 37 問 | [`evaluate_answers.py`](apps/demo-api/scripts/evaluate_answers.py)、[`questions.json`](apps/demo-api/eval/questions.json) |
+| `pnpm dev` が `.env` の `INDEX_DB_PATH` を使う | [`scripts/dev.sh`](scripts/dev.sh) |
+
+**変えていないもの**: 画面（learning-app）、API の形、元の回答エンジン、既定の設定（OpenAI と元の方式）。新しい機能は、設定で選んだときだけ動きます。
+
+追加したライブラリ:
+
+| ライブラリ | ライセンス | 理由 |
+|---|---|---|
+| `pydantic-ai-slim[bedrock]` | MIT | 使用中の Pydantic AI の Bedrock 対応をそのまま使い、呼び出しを自作しないため |
+| `boto3`（上の依存） | Apache-2.0 | AWS の呼び出しに必要なため |
+| `numpy` | BSD-3-Clause ほか | 質問と全教材の比較を Python のループで行うと、1 回に 1 秒以上かかるため |
+
+### ⑤ 特に評価してほしいポイント
+
+1. **改善の効果を、モデルの差と分けて確かめたこと。** 同じ 22 問を、Nova Lite と GPT-5.6 Luna の両方で、元の方式と追加した方式に送りました。Luna でも、最初の文字までが 8.17 秒から 1.35 秒に、費用が約 4 分の 1 に、回答エラーが 3 件から 0 件になりました（Luna は各 1 回の測定）
+2. **調整に使わない質問でも確かめたこと。** 別に用意した 10 問では、正しい回答が 5 問から 10 問に増えました（Nova Lite、各 1 回）
+3. **受講者が教材で確かめられる回答にしたこと。** 22 問の測定では、教材を使った回答のすべてに、出典か「配布資料では確かめられない」という断りが付きました
+4. **本体に取り込みやすいこと。** 元の方式を残して設定で切り替えられるようにし、ベクトル DB も増やしていません。選ばなかった方法とその理由も設計書に残しました
+
+**残っている課題**: 複数のルールを挙げる質問で、一部を誤ることがあります。続けての質問では、直前の話題と別の内容を答えることがあります（5 問を 3 回ずつ送り、正しい回答は平均 3.3 問）。費用は `genai-prices` の単価による概算で、AWS の料金ページとはまだ照合していません。
+
+設計と測定の詳細:
+
+- [先に検索してから答える方式の設計と測定結果](docs/superpowers/specs/2026-12-20-retrieval-first-answer-design.md)
+- [Bedrock 対応の設計と、AWS（API Gateway と Lambda）で逐次表示できるかの試作](docs/superpowers/specs/2026-12-20-bedrock-migration-design.md)
+
+---
+
 学習支援サービス Quri の一部を、オープンソースとして公開するリポジトリです。AI × 教育の実験的なアイディアを、誰でも手元で試せる状態にすることを目指します。
 
 ライセンスは [Apache License 2.0](LICENSE) です。
