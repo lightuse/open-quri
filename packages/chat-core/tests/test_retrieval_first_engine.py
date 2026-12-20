@@ -170,6 +170,46 @@ class TestRetrievalFirstChatEngine:
         assert basis.answer_type == "grounded"
         assert [(r.block_id, r.reason) for r in basis.rejected] == [("S9", "not_returned")]
 
+    async def test_資料にないという印は出典にも拒否した番号にもしない(self) -> None:
+        traces: list[TraceRecord] = []
+
+        events = await _run(
+            FakeModel("資料に記載がありません [S0]。"),
+            FakeSearch(_found(_block("資料A"))),
+            traces=traces,
+        )
+
+        assert _text(events) == "資料に記載がありません。"
+        assert _sources(events) == []
+        basis = traces[0].answer_basis
+        assert basis is not None
+        assert basis.answer_type == "not_in_materials"
+        assert basis.rejected == ()
+
+    async def test_一部だけが資料にない回答では残りの出典を出す(self) -> None:
+        traces: list[TraceRecord] = []
+
+        events = await _run(
+            FakeModel("36 個です[S1]。時間は記載がありません[S0]。"),
+            FakeSearch(_found(_block("資料A"))),
+            traces=traces,
+        )
+
+        assert _sources(events) == ["資料A"]
+        basis = traces[0].answer_basis
+        assert basis is not None
+        assert basis.answer_type == "grounded"
+        assert basis.rejected == ()
+
+    async def test_資料がある質問では資料にないという印を教えない(self) -> None:
+        model = FakeModel("答え")
+
+        await _run(model, FakeSearch(_found(_block("資料A"))))
+
+        instructions = model.calls[0][1].instructions
+        assert instructions is not None
+        assert "[S0]" not in instructions + model.prompt
+
     async def test_同じ資料の同じページは1回だけ出す(self) -> None:
         material_id = uuid4()
         search = FakeSearch(
@@ -219,6 +259,7 @@ class TestRetrievalFirstChatEngine:
         await _run(model, FakeSearch(_found(_block("資料A"), missing=["第9回"])))
 
         assert "第9回" in model.prompt
+        assert "[S0]" in model.prompt
 
     async def test_範囲の外の回は教材がないのではなく範囲の外だと伝える(self) -> None:
         model = FakeModel("答え")
@@ -259,6 +300,7 @@ class TestRetrievalFirstChatEngine:
         events = await _run(model, FakeSearch(_found()), traces=traces)
 
         assert "No course material was found" in model.prompt
+        assert "[S0]" in model.prompt
         assert _text(events) == "答え"
         assert traces[0].answer_basis is None
 
