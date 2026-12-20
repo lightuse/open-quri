@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -15,12 +16,13 @@ import pytest
 _DEMO_API_DIR = Path(__file__).resolve().parent.parent
 _DEV_SCRIPT = _DEMO_API_DIR.parent.parent / "scripts" / "dev.sh"
 
-# check_settings.py だけは本物の Python で実行し、サーバ（uvicorn）は起動しない
+# check_settings.py だけは本物の Python で実行し、サーバ（uvicorn）は起動せずに渡された索引を記録する
 _FAKE_UV = f"""#!/usr/bin/env bash
 if [ "$1 $2 $3 $4" = "run --quiet --no-build python" ]; then
   shift 4
   exec "{sys.executable}" "$@"
 fi
+echo "$INDEX_DB_PATH" > "$INDEX_LOG"
 """
 # learning-app がどの API に繋がるか（VITE_API_BASE_URL）を記録する。未設定なら MSW モック
 _FAKE_PNPM = """#!/usr/bin/env bash
@@ -47,11 +49,27 @@ def fake_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _run_dev(repo: Path, env_file: str) -> str:
+def _index_log(repo: Path) -> Path:
+    return repo.parent / "index_db_path.log"
+
+
+def _served_index(repo: Path) -> str:
+    """demo-api の起動時に渡された INDEX_DB_PATH"""
+    # dev.sh は demo-api をバックグラウンドで起動するので、記録されるまで少し待つ
+    deadline = time.monotonic() + 5
+    while not (log := _index_log(repo)).exists() or not log.read_text():
+        assert time.monotonic() < deadline, "demo-api が起動していない"
+        time.sleep(0.02)
+    return log.read_text().strip()
+
+
+def _run_dev(repo: Path, env_file: str, extra_env: dict[str, str] | None = None) -> str:
     (repo / "apps" / "demo-api" / ".env").write_text(env_file, encoding="utf-8")
     env = {
         "HOME": os.environ.get("HOME", "/tmp"),
         "PATH": f"{repo.parent / 'bin'}{os.pathsep}{os.environ['PATH']}",
+        "INDEX_LOG": str(_index_log(repo)),
+        **(extra_env or {}),
     }
     result = subprocess.run(
         ["bash", str(repo / "scripts" / "dev.sh")],
@@ -101,3 +119,46 @@ class TestDevScript:
         assert "MSW モックモードで起動します" in out
         assert "  - GEMINI_API_KEY が設定されていません（LLM_PROVIDER=gemini）。" in out
         assert "[fake pnpm] --filter learning-app dev VITE_API_BASE_URL=\n" in out
+
+
+_GEMINI_ENV = (
+    "LLM_PROVIDER=gemini\nGEMINI_API_KEY=gemini-fake-key\n"
+    "ANSWER_AGENT_MODEL_NAME=gemini-3.5-flash-lite\n"
+)
+
+
+class TestDevScriptIndex:
+    """どの教材索引で demo-api を起動するか"""
+
+    def test_指定がなければ既定の索引を使う(self, fake_repo: Path) -> None:
+        _run_dev(fake_repo, _GEMINI_ENV)
+
+        assert _served_index(fake_repo) == str(fake_repo / "apps/demo-api/data/index.sqlite")
+
+    def test_env_のINDEX_DB_PATHの索引を使う(self, fake_repo: Path) -> None:
+        index = fake_repo / "apps/demo-api/data/index.bedrock.sqlite"
+        index.touch()
+
+        _run_dev(fake_repo, _GEMINI_ENV + "INDEX_DB_PATH=data/index.bedrock.sqlite  # Titan\n")
+
+        assert _served_index(fake_repo) == str(index)
+
+    def test_env_の索引がなければそのパスを示してモックモードで起動する(
+        self, fake_repo: Path
+    ) -> None:
+        out = _run_dev(fake_repo, _GEMINI_ENV + "INDEX_DB_PATH=data/none.sqlite\n")
+
+        assert "MSW モックモードで起動します" in out
+        assert "apps/demo-api/data/none.sqlite" in out
+
+    def test_シェルのINDEX_DB_PATHをenv_より優先する(self, fake_repo: Path, tmp_path: Path) -> None:
+        index = tmp_path / "shell.sqlite"
+        index.touch()
+
+        _run_dev(
+            fake_repo,
+            _GEMINI_ENV + "INDEX_DB_PATH=data/none.sqlite\n",
+            extra_env={"INDEX_DB_PATH": str(index)},
+        )
+
+        assert _served_index(fake_repo) == str(index)

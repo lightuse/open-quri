@@ -15,7 +15,13 @@ from scripts.check_settings import main
 def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """開発者の .env や環境変数の設定を読まないようにする"""
     monkeypatch.chdir(tmp_path)
-    for name in ("LLM_PROVIDER", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANSWER_AGENT_MODEL_NAME"):
+    for name in (
+        "LLM_PROVIDER",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "ANSWER_AGENT_MODEL_NAME",
+        "INDEX_DB_PATH",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -34,7 +40,7 @@ class TestCheckSettingsScript:
             "ANSWER_AGENT_MODEL_NAME=gemini-3.5-flash-lite  # 例\n",
         )
 
-        exit_code = main()
+        exit_code = main([])
 
         assert exit_code == 0
         assert capsys.readouterr().out.strip() == "gemini"
@@ -49,7 +55,7 @@ class TestCheckSettingsScript:
             "ANSWER_AGENT_MODEL_NAME=gpt-5.4        # 必須\n",
         )
 
-        exit_code = main()
+        exit_code = main([])
 
         assert exit_code == 0
         assert capsys.readouterr().out.strip() == "openai"
@@ -64,7 +70,7 @@ class TestCheckSettingsScript:
             'ANSWER_AGENT_MODEL_NAME="gemini-3.5-flash-lite"   # 例\n',
         )
 
-        exit_code = main()
+        exit_code = main([])
 
         assert exit_code == 0
         assert capsys.readouterr().out.strip() == "gemini"
@@ -77,7 +83,7 @@ class TestCheckSettingsScript:
             "LLM_PROVIDER=gemini\nOPENAI_API_KEY=sk-not-used\nANSWER_AGENT_MODEL_NAME=gemini-x\n",
         )
 
-        exit_code = main()
+        exit_code = main([])
 
         assert exit_code == 1
         assert "GEMINI_API_KEY" in capsys.readouterr().out
@@ -87,9 +93,19 @@ class TestCheckSettingsScript:
     ) -> None:
         _write_env(tmp_path, "LLM_PROVIDER=claude\n")
 
-        exit_code = main()
+        exit_code = main([])
 
         out = capsys.readouterr().out
         assert exit_code == 1
         assert "LLM_PROVIDER" in out
         assert "'openai', 'gemini' or 'bedrock'" in out
+
+    def test_index_db_path_を付けるとenv_の教材索引のパスだけを出力する(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _write_env(tmp_path, "INDEX_DB_PATH=data/index.bedrock.sqlite  # Titan\n")
+
+        exit_code = main(["--index-db-path"])
+
+        assert exit_code == 0
+        assert capsys.readouterr().out == "data/index.bedrock.sqlite\n"
