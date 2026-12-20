@@ -161,7 +161,7 @@ def format_trace_text(record: TraceRecord) -> str:
             )
     basis = record.answer_basis
     if basis is None:
-        lines.append(_line("[answer basis]", "申告なし（record_answer_basis が呼ばれていない）"))
+        lines.append(_line("[answer basis]", "申告なし（根拠にした教材の申告がない）"))
     else:
         lines.append(
             _line(

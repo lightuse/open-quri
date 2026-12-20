@@ -37,6 +37,7 @@ GEMINI_API_KEY=...                     # LLM_PROVIDER=gemini のとき必須
 AWS_PROFILE=...                        # LLM_PROVIDER=bedrock で使う AWS プロファイル（省略時は AWS の標準の順序で探す）
 AWS_REGION=ap-northeast-1              # 既定値（LLM_PROVIDER=bedrock で呼ぶリージョン）
 ANSWER_AGENT_MODEL_NAME=gpt-5.6-luna   # 必須（LLM_PROVIDER のモデル名。Gemini なら例: gemini-3.5-flash-lite）
+ANSWER_FLOW=agent                      # 既定値（agent か retrieval_first。後述「回答の手順を選ぶ」）
 INDEX_DB_PATH=data/index.sqlite        # 既定値
 CHAT_DB_PATH=data/chat.sqlite          # 既定値（gitignore 済み・使い捨て）
 MATERIALS_DIR=data/materials           # 既定値（教材ファイルの静的配信元）
@@ -56,6 +57,23 @@ uv run uvicorn "src.main:create_app" --factory --reload --host 127.0.0.1 --port 
 - 会話履歴は `chat.sqlite` に保存されます。壊れた場合は削除すれば空の状態で再生成されます
 - バージョン分岐導入前など、現行スキーマと互換性のない `chat.sqlite` は自動移行されません。
   エラーの案内に従って旧DBを削除し、demo-apiを再起動して空のDBを再生成してください
+
+## 回答の手順を選ぶ
+
+`ANSWER_FLOW` で、質問に答えるまでの手順を選べます。
+
+| 値 | 手順 | 向いているモデル |
+|---|---|---|
+| `agent`（既定） | モデルが検索ツールを選んで呼び、根拠を申告してから答える。モデルを複数回呼ぶ | 手順の指示を守れる大きめのモデル |
+| `retrieval_first` | アプリが先に教材を検索し、番号を付けて渡す。モデルは 1 回だけ呼ぶ | Amazon Nova などの小さなモデル |
+
+`retrieval_first` では、次のように動きます。
+
+- 意味の近さと語の一致で教材を探し、上位 8 件を渡します。質問に「第3回」などとあれば、その回の教材を優先します
+- 回答の引用元は、モデルが本文に書いた番号からアプリが作ります。番号は画面に出しません
+- 根拠が受講者に見せない教材（`visible: false`）だけのときは、配布資料では確かめられないという断りを末尾に付けます
+- 索引は起動時にメモリへ読み込みます。計算に `numpy`（BSD-3-Clause など）を使うのは、全チャンクとの比較を
+  Python のループで行うと 1 回に 1 秒以上かかるためです
 
 ## トレースを読む
 
@@ -343,6 +361,7 @@ AWS にログインしていれば、API キーを置かずに Amazon Nova と T
    AWS_PROFILE=<プロファイル名>
    AWS_REGION=ap-northeast-1
    ANSWER_AGENT_MODEL_NAME=amazon.nova-lite-v1:0
+   ANSWER_FLOW=retrieval_first
    INDEX_DB_PATH=data/index.bedrock.sqlite
    ```
 
@@ -353,8 +372,8 @@ AWS にログインしていれば、API キーを置かずに Amazon Nova と T
 - OpenAI に戻すときは、`LLM_PROVIDER`・`ANSWER_AGENT_MODEL_NAME`・`INDEX_DB_PATH` を元の値に戻します
 - Nova は、思考の文章（`<thinking>…</thinking>`）を回答の前後に書きます。受講者に見えないよう、
   応答を受け取るところで取り除いています（コードブロックや文の途中にあるタグの説明は残します）
-- Nova は、根拠の申告をツールとして呼ばずに本文へ書くことがよくあります。そのときは引用元が出ず、
-  `record_answer_basis` という内部の記号が回答に見えます。まだ直していません
+- `ANSWER_FLOW=retrieval_first` を勧めます。既定の `agent` では、Nova が根拠の申告をツールとして呼ばずに本文へ
+  書くことが多く、引用元が出なかったり、`record_answer_basis` という内部の記号が回答に見えたりします
 
 | 症状 | サーバのログ | 対処 |
 |---|---|---|
@@ -397,7 +416,8 @@ src/infrastructure/
   thinking_filter.py           # Nova が本文に書く思考の文章の除去
   index_reembedder.py          # 索引の埋め込みの差し替え
   llm_provider.py              # LLM_PROVIDER ごとのチャットモデルと Embedder の組み立て
-  retrieval/sqlite_retriever.py  # keyword / vector の Retriever 実装
+  retrieval/sqlite_retriever.py  # keyword / vector の Retriever 実装（ANSWER_FLOW=agent）
+  retrieval/hybrid_material_search.py  # メモリ上の教材検索（ANSWER_FLOW=retrieval_first）
 scripts/build_index.py         # 索引ビルド CLI
 scripts/reembed_index.py       # 索引の埋め込みを作り直す CLI
 scripts/check_settings.py      # pnpm dev の事前チェック（サーバと同じ設定の読み込みで確かめる）
