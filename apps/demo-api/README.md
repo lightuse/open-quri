@@ -263,7 +263,9 @@ LLM_PROVIDER=gemini GEMINI_API_KEY=... uv run python scripts/build_index.py \
 | `bedrock` | `ANSWER_AGENT_MODEL_NAME` の Bedrock のモデル | `amazon.titan-embed-text-v2:0`（1024 次元） |
 
 違う場合は、次のようなエラーで起動に失敗します。索引を作ったときと同じ `LLM_PROVIDER` で起動するか、
-いまの `LLM_PROVIDER` で `build_index.py` を実行して索引を作り直してください。
+いまの `LLM_PROVIDER` 用の索引を `INDEX_DB_PATH` に指定してください。その索引がなければ、`reembed_index.py` で
+元の索引を残したまま別のファイルに作れます（[Amazon Bedrock で動かす](#amazon-bedrock-で動かす)の手順 2 と同じ）。
+`build_index.py` は出力先の索引を消して作り直すので、配布された索引に向けて実行しないでください。
 
 ```
 教材索引の埋め込みモデルが、検索に使う埋め込みモデルと一致しません。
@@ -358,6 +360,7 @@ AWS にログインしていれば、API キーを置かずに Amazon Nova と T
 | 起動時に「AWS の認証情報が見つかりません」 | - | `AWS_PROFILE` を設定し、`aws sso login` を実行する |
 | 質問すると「予期しないエラー」になる | `Token has expired and refresh failed` | `aws sso login` をやり直す |
 | 質問すると「AIの応答を生成できませんでした」になる | `ThrottlingException` | 利用枠の上限。時間をおいて送り直す |
+| 索引づくりが「AWS の認証に失敗しました」で止まる | - | `aws sso login` をやり直す |
 | 索引づくりが途中で止まる | `ThrottlingException` | 時間をおいてやり直す。前に作った索引は残っています |
 
 追加した依存は `pydantic-ai-slim[bedrock]`（MIT）と、それが使う `boto3`（Apache-2.0）です。すでに使っている

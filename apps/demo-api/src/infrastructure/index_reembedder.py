@@ -8,6 +8,7 @@
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from src.infrastructure.embeddings import Embedder
 from src.infrastructure.index_db import connect_index
@@ -41,16 +42,15 @@ async def reembed_index(source: Path, output: Path, embedder: Embedder) -> int:
     """
     if source.resolve() == output.resolve():
         raise SameIndexPathError(source)
-    partial = output.with_name(f"{output.name}.partial")
-    with closing(connect_index(source)) as source_conn:
-        try:
-            partial.unlink(missing_ok=True)
-            with closing(sqlite3.connect(partial)) as conn:
-                source_conn.backup(conn)
-                count = await _replace_embeddings(conn, embedder)
-            partial.replace(output)
-        finally:
-            partial.unlink(missing_ok=True)
+    with (
+        closing(connect_index(source)) as source_conn,
+        TemporaryDirectory(dir=output.parent, prefix=f".{output.name}-") as work_dir,
+    ):
+        partial = Path(work_dir) / output.name
+        with closing(sqlite3.connect(partial)) as conn:
+            source_conn.backup(conn)
+            count = await _replace_embeddings(conn, embedder)
+        partial.replace(output)
     return count
 
 

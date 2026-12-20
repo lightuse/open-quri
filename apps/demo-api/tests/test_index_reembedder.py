@@ -94,6 +94,16 @@ class TestReembedIndex:
 
         assert index_path.read_bytes() == before
 
+    async def test_元の名前が出力名に_partial_を付けたものでも元を消さない(
+        self, index_path: Path, tmp_path: Path
+    ) -> None:
+        source = index_path.rename(tmp_path / "other.sqlite.partial")
+        before = source.read_bytes()
+
+        await reembed_index(source, tmp_path / "other.sqlite", FakeEmbedder(OTHER_MODEL))
+
+        assert source.read_bytes() == before
+
     async def test_途中で失敗しても前の出力を残し作りかけを消す(
         self, index_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

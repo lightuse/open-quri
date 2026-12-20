@@ -340,7 +340,7 @@ INDEX_DB_PATH=data/index.bedrock.sqlite
 - [ ] **Step 2: 索引を作る**
 
 ```bash
-LLM_PROVIDER=bedrock AWS_PROFILE=lecture-practical-ai-engineering \
+LLM_PROVIDER=bedrock AWS_PROFILE=<プロファイル名> \
   uv run python scripts/reembed_index.py --source data/index.sqlite --output data/index.bedrock.sqlite
 ```
 
