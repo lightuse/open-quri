@@ -47,7 +47,7 @@ def validate_settings(settings: AgentSettings) -> None:
     Raises:
         RuntimeError: 必須設定が未設定の場合
     """
-    settings.require_api_key()
+    create_llm_provider(settings)
     if not settings.answer_agent_model_name:
         raise RuntimeError(
             "ANSWER_AGENT_MODEL_NAME が設定されていません。\n"

@@ -62,9 +62,8 @@ def create_llm_provider(settings: AgentSettings) -> LlmProvider:
     Raises:
         RuntimeError: LLM_PROVIDER に対応する API キーが未設定の場合
     """
-    api_key = settings.require_api_key()
     match settings.llm_provider:
         case "openai":
-            return OpenAILlmProvider(api_key)
+            return OpenAILlmProvider(settings.require_openai_api_key())
         case "gemini":
-            return GeminiLlmProvider(genai.Client(api_key=api_key))
+            return GeminiLlmProvider(genai.Client(api_key=settings.require_gemini_api_key()))
