@@ -1,5 +1,7 @@
 # demo-api の Bedrock 対応 実装計画
 
+> 実装後の変更: 実機で思考の文章が回答の後にも現れたため、Task 3 の除去を「先頭だけ」から「行の先頭から始まるものすべて」に変え、`leading_thinking_filter.py` を `thinking_filter.py` に改めた。今の仕様は設計書を参照。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `LLM_PROVIDER=bedrock` で、教材検索つきのチャットを東京リージョンの Nova と Titan で動かす。
