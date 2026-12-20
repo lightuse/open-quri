@@ -29,7 +29,7 @@ import time
 import urllib.request
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,8 @@ _RETRYABLE_ERROR = "generation_failed"
 _NOTICE = "この回答は講義での説明にもとづいています。配布資料では確かめられません。"
 _FLOW_HINTS = re.compile(
     r"<record_answer_basis.*?(?:</record_answer_basis>|/>|\n\n|\Z)"
+    r"|[^\n]*record_answer_basis[^\n]*"
+    r"|\[S\d[^\]\n]*\]"
     r"|</?(?:response|answer|result)>"
     rf"|{re.escape(_NOTICE)}",
     re.DOTALL,
@@ -58,6 +60,13 @@ def _read_jsonl(path: Path) -> list[Any]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def _sse_events(lines: Iterable[bytes]) -> Iterator[dict[str, Any]]:
+    for raw in lines:
+        line = raw.decode().strip()
+        if line.startswith("data: {"):
+            yield json.loads(line.removeprefix("data: "))
+
+
 def _ask(base_url: str, text: str, thread_id: str | None) -> tuple[Record, str | None, str | None]:
     """1 問送り、記録と、スレッドの ID と、やりとりの ID を返す"""
     body = {"message": text, "request_token": str(uuid.uuid4())}
@@ -70,24 +79,24 @@ def _ask(base_url: str, text: str, thread_id: str | None) -> tuple[Record, str |
     )
     started = time.monotonic()
     answer, sources, error, first, sequence_id = "", 0, None, None, None
-    with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
-        for raw in response:
-            line = raw.decode().strip()
-            if not line.startswith("data: {"):
-                continue
-            event = json.loads(line.removeprefix("data: "))
-            match event["type"]:
-                case "text-delta":
-                    first = first if first is not None else time.monotonic() - started
-                    answer += event["delta"]
-                case "source-document":
-                    sources += 1
-                case "error":
-                    error = event.get("errorCode", "unknown")
-                case "data-thread":
-                    thread_id = event["data"]["threadId"]
-                case "data-sequence":
-                    sequence_id = event["data"]["sequenceId"]
+    try:
+        with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
+            for event in _sse_events(response):
+                match event["type"]:
+                    case "text-delta":
+                        first = first if first is not None else time.monotonic() - started
+                        answer += event["delta"]
+                    case "source-document":
+                        sources += 1
+                    case "error":
+                        error = event.get("errorCode", "unknown")
+                    case "data-thread":
+                        thread_id = event["data"]["threadId"]
+                    case "data-sequence":
+                        sequence_id = event["data"]["sequenceId"]
+    except OSError as e:
+        print(f"接続に失敗しました: {e}", file=sys.stderr)
+        error = "connection_error"
     record = {
         "text": answer,
         "sources": sources,
@@ -207,6 +216,19 @@ def _mean_tokens(records: Iterable[Record], field: str) -> str:
     return f"{statistics.mean(values):,.0f}" if values else "記録なし"
 
 
+def _missing_answers(records: Iterable[Record]) -> list[str]:
+    """ほかの方式にはあるのに、その方式にない回答"""
+    asked: dict[str, set[tuple[int, int]]] = defaultdict(set)
+    for r in records:
+        asked[r["label"]].add((r["run"], r["question_id"]))
+    everything = set().union(*asked.values())
+    return [
+        f"{label}: {run} 回目の質問{question_id}"
+        for label, done in sorted(asked.items())
+        for run, question_id in sorted(everything - done)
+    ]
+
+
 def summary(args: argparse.Namespace) -> int:
     questions = {q["id"]: q for q in _read_json(args.questions)}
     key: dict[str, Record] = _read_json(args.key)
@@ -214,6 +236,15 @@ def summary(args: argparse.Namespace) -> int:
     missing = [i for i, r in key.items() if r["error"] is None and i not in grades]
     if missing:
         print(f"採点がない回答があります: {', '.join(missing)}", file=sys.stderr)
+        return 1
+
+    if unbalanced := _missing_answers(key.values()):
+        print(
+            "方式ごとに送った質問が違うので比べられません:",
+            *unbalanced,
+            sep="\n  ",
+            file=sys.stderr,
+        )
         return 1
 
     by_label: dict[str, list[tuple[Record, int]]] = defaultdict(list)
@@ -237,8 +268,9 @@ def summary(args: argparse.Namespace) -> int:
             f"- 各回: {per_run}\n"
             f"- 出典が出た: {sum(r['sources'] > 0 for r in records)}/{n}\n"
             f"- 確かめられないと断った: {sum(_NOTICE in r['text'] for r in records)}/{n}\n"
-            f"- エラー: {sum(r['error'] is not None for r in records)}/{n}"
-            f"（送り直し {sum(r['retries'] for r in records)} 回）\n"
+            f"- エラー: {sum(r['error'] is not None for r in records)}/{n}\n"
+            f"- 最初の送信で失敗: "
+            f"{sum(r['error'] is not None or r['retries'] > 0 for r in records)}/{n}\n"
             f"- 最初の文字まで: {_seconds(records, 'first_text_s')}\n"
             f"- 完了まで: {_seconds(records, 'total_s')}\n"
             f"- 入力トークン（平均）: {_mean_tokens(records, 'input_tokens')}\n"

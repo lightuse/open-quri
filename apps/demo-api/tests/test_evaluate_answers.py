@@ -52,11 +52,14 @@ class _ChatServer(BaseHTTPRequestHandler):
 
     requests: list[dict[str, Any]]
     failures: int
+    drops_connection: bool = False
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         cls = type(self)
         cls.requests.append(body)
+        if cls.drops_connection:
+            return
         events: list[dict[str, Any]] = [
             {"type": "data-thread", "data": {"threadId": f"t-{body['message']}"}}
         ]
@@ -143,6 +146,16 @@ class TestCollect:
 
         assert [r["error"] for r in records] == ["generation_failed"]
 
+    def test_接続が切れたらエラーとして残し次の質問へ進む(
+        self, questions: Path, chat_server: tuple[str, type[_ChatServer]], tmp_path: Path
+    ) -> None:
+        url, server = chat_server
+        server.drops_connection = True
+
+        records = _collect(questions, url, tmp_path / "out.jsonl")
+
+        assert [r["error"] for r in records] == ["connection_error"] * 3
+
 
 class TestSheet:
     def _sheet(self, tmp_path: Path, questions: Path, records: list[dict]) -> tuple[str, dict]:
@@ -165,7 +178,8 @@ class TestSheet:
         notice = "この回答は講義での説明にもとづいています。配布資料では確かめられません。"
         records = [
             _record("agent", 1, 1, text="<record_answer_basis a='b' />\n\n答えA"),
-            _record("retrieval_first", 1, 1, text=f"答えB\n\n{notice}"),
+            _record("retrieval_first", 1, 1, text=f"答えB[S1; S2]\n\n{notice}"),
+            _record("agent", 2, 1, text='record_answer_basis(answer_type="grounded")\n答えC'),
         ]
 
         sheet, key = self._sheet(tmp_path, questions, records)
@@ -174,7 +188,8 @@ class TestSheet:
         assert "基準一" in sheet
         assert "答えA" in sheet
         assert "答えB" in sheet
-        for hint in ("agent", "retrieval_first", "record_answer_basis", notice):
+        assert "答えC" in sheet
+        for hint in ("agent", "retrieval_first", "record_answer_basis", notice, "[S1"):
             assert hint not in sheet
         assert {r["label"] for r in key.values()} == {"agent", "retrieval_first"}
 
@@ -234,6 +249,25 @@ class TestSummary:
         assert "エラー: 1/4" in out
         assert "最初の文字まで: 中央値 2.00 秒、95 パーセンタイル 3.00 秒" in out
         assert "入力トークン（平均）: 100" in out
+
+    def test_方式ごとに送った質問が違えば比べずに失敗する(
+        self, tmp_path: Path, questions: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        records = [_record("x", 1, 1), _record("x", 1, 2), _record("y", 1, 1)]
+
+        exit_code = self._summary(tmp_path, questions, records, {"a0": 2, "a1": 2, "a2": 2})
+
+        assert exit_code == 1
+        assert "y: 1 回目の質問2" in capsys.readouterr().err
+
+    def test_送り直して成功した回答も最初の失敗として数える(
+        self, tmp_path: Path, questions: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        records = [_record("x", 1, 1, retries=2), _record("x", 1, 2)]
+
+        self._summary(tmp_path, questions, records, {"a0": 2, "a1": 2})
+
+        assert "最初の送信で失敗: 1/2" in capsys.readouterr().out
 
     def test_採点が足りなければIDを示して失敗する(
         self, tmp_path: Path, questions: Path, capsys: pytest.CaptureFixture[str]
