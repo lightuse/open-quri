@@ -351,9 +351,10 @@ AWS にログインしていれば、API キーを置かずに Amazon Nova と T
 - Nova Micro を使うときは、モデル名を `apac.amazon.nova-micro-v1:0` にします。東京だけでは動かず、
   アジア太平洋の他のリージョンで処理されることがあります
 - OpenAI に戻すときは、`LLM_PROVIDER`・`ANSWER_AGENT_MODEL_NAME`・`INDEX_DB_PATH` を元の値に戻します
-- Nova は、思考の文章（`<thinking>…</thinking>`）を回答の先頭に書きます。受講者に見えないよう、
-  応答を受け取るところで取り除いています
-- Nova は、根拠の申告をツールとして呼ばずに本文へ書くことがあります。そのときは引用元が出ません
+- Nova は、思考の文章（`<thinking>…</thinking>`）を回答の前後に書きます。受講者に見えないよう、
+  応答を受け取るところで取り除いています（コードブロックや文の途中にあるタグの説明は残します）
+- Nova は、根拠の申告をツールとして呼ばずに本文へ書くことがよくあります。そのときは引用元が出ず、
+  `record_answer_basis` という内部の記号が回答に見えます。まだ直していません
 
 | 症状 | サーバのログ | 対処 |
 |---|---|---|
@@ -393,7 +394,7 @@ src/infrastructure/
   chunking.py                  # チャンク分割（matsuolab/quri の pipeline のコピー、150/20 トークン）
   embeddings.py                # Embedder Protocol と OpenAI / Gemini / Bedrock 実装
   bedrock_client.py            # AWS の設定から Bedrock のクライアントを作る
-  leading_thinking_filter.py   # Nova が回答の先頭に書く思考の文章の除去
+  thinking_filter.py           # Nova が本文に書く思考の文章の除去
   index_reembedder.py          # 索引の埋め込みの差し替え
   llm_provider.py              # LLM_PROVIDER ごとのチャットモデルと Embedder の組み立て
   retrieval/sqlite_retriever.py  # keyword / vector の Retriever 実装

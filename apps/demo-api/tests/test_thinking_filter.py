@@ -1,4 +1,4 @@
-"""回答の先頭にある思考の文章の除去（strip_leading_thinking）のテスト"""
+"""回答に混ざる思考の文章の除去（strip_thinking）のテスト"""
 
 from collections.abc import Iterable, Iterator
 from typing import Any, cast
@@ -6,9 +6,9 @@ from typing import Any, cast
 import pytest
 from botocore.client import BaseClient
 
-from src.infrastructure.leading_thinking_filter import (
-    LeadingThinkingStrippedClient,
-    strip_leading_thinking,
+from src.infrastructure.thinking_filter import (
+    ThinkingStrippedClient,
+    strip_thinking,
 )
 
 
@@ -26,27 +26,44 @@ def _joined(events: Iterable[dict[str, Any]]) -> str:
     )
 
 
-class TestStripLeadingThinking:
+def _strip(text: str, *, split_by_char: bool) -> str:
+    """text を 1 回で、または 1 文字ずつ届いたことにして除去にかける"""
+    deltas = list(text) if split_by_char else [text]
+    return _joined(strip_thinking([*(_delta(d) for d in deltas), _stop()]))
+
+
+class TestStripThinking:
+    @pytest.mark.parametrize("split_by_char", [False, True])
     @pytest.mark.parametrize(
-        ("deltas", "expected"),
+        ("text", "expected"),
         [
-            (["<thinking>考え</thinking>\n", "答え"], "答え"),
-            (["<thin", "king>考", "え</thin", "king>\n\n答", "え"], "答え"),
-            (["\n<thinking>一</thinking>\n<thinking>二</thinking>答え"], "答え"),
-            (["<thinking>閉じないまま終わる"], ""),
-            (["<thin"], "<thin"),
-            (
-                ["タグの例は `<thinking>x</thinking>` です"],
-                "タグの例は `<thinking>x</thinking>` です",
-            ),
-            (["<b>太字</b>"], "<b>太字</b>"),
-            (["  字下げ"], "  字下げ"),
+            ("<thinking>考え</thinking>\n答え", "答え"),
+            ("\n<thinking>一</thinking>\n<thinking>二</thinking>答え", "答え"),
+            ("答え\n\n<thinking> 記録した </thinking>", "答え\n\n"),
+            ("前\n\n<thinking>考え\nの続き</thinking>\n\n後", "前\n\n後"),
+            ("```bash\nls\n```\n<thinking>考え</thinking>", "```bash\nls\n```\n"),
+            ("<thinking>閉じないまま終わる", ""),
+            ("<thin", "<thin"),
+            ("<b>太字</b>", "<b>太字</b>"),
+            ("  字下げ\n\n次の行", "  字下げ\n\n次の行"),
         ],
     )
-    def test_先頭の思考の文章だけを取り除く(self, deltas: list[str], expected: str) -> None:
-        events = [*(_delta(d) for d in deltas), _stop()]
+    def test_行の先頭から始まる思考の文章を取り除く(
+        self, text: str, expected: str, split_by_char: bool
+    ) -> None:
+        assert _strip(text, split_by_char=split_by_char) == expected
 
-        assert _joined(strip_leading_thinking(events)) == expected
+    @pytest.mark.parametrize("split_by_char", [False, True])
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "タグの例は `<thinking>x</thinking>` です",
+            "例です。\n```xml\n<thinking>\n考え\n</thinking>\n```\n以上",
+            "`<thinking>` は思考を書くタグです",
+        ],
+    )
+    def test_タグそのものの説明は残す(self, text: str, split_by_char: bool) -> None:
+        assert _strip(text, split_by_char=split_by_char) == text
 
     def test_思考が終わった後の本文は待たずに流す(self) -> None:
         consumed: list[str] = []
@@ -57,12 +74,12 @@ class TestStripLeadingThinking:
                 yield _delta(text)
             yield _stop()
 
-        first = next(strip_leading_thinking(source()))
+        first = next(strip_thinking(source()))
 
         assert first == _delta("答")
         assert consumed == ["<thinking>考え</thinking>", "答"]
 
-    def test_ブロックが変わると先頭の判定をやり直す(self) -> None:
+    def test_本文のまとまりごとに取り除く(self) -> None:
         events = [
             _delta("<thinking>一</thinking>あ", 0),
             _stop(0),
@@ -70,7 +87,7 @@ class TestStripLeadingThinking:
             _stop(1),
         ]
 
-        assert _joined(strip_leading_thinking(events)) == "あい"
+        assert _joined(strip_thinking(events)) == "あい"
 
     def test_ツール呼び出しなど本文以外のイベントは変えずに通す(self) -> None:
         events = [
@@ -92,7 +109,7 @@ class TestStripLeadingThinking:
             {"metadata": {"usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}}},
         ]
 
-        assert list(strip_leading_thinking(events)) == events
+        assert list(strip_thinking(events)) == events
 
 
 class FakeEventStream:
@@ -117,10 +134,10 @@ class FakeStreamClient:
         return {"stream": self._stream}
 
 
-class TestLeadingThinkingStrippedClient:
+class TestThinkingStrippedClient:
     def test_応答を途中で閉じるとBedrockの生成も止める(self) -> None:
         original = FakeEventStream([_delta("答"), _delta("え"), _stop()])
-        client = LeadingThinkingStrippedClient(cast(BaseClient, FakeStreamClient(original)))
+        client = ThinkingStrippedClient(cast(BaseClient, FakeStreamClient(original)))
         stream = client.converse_stream()["stream"]
         assert next(iter(stream)) == _delta("答")
 

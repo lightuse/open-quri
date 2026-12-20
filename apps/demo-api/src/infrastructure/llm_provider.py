@@ -26,7 +26,7 @@ from src.infrastructure.embeddings import (
     GeminiEmbedder,
     OpenAIEmbedder,
 )
-from src.infrastructure.leading_thinking_filter import LeadingThinkingStrippedClient
+from src.infrastructure.thinking_filter import ThinkingStrippedClient
 
 
 class LlmProvider(Protocol):
@@ -75,7 +75,7 @@ class BedrockLlmProvider:
 
     def create_chat_model(self, model_name: str) -> Model:
         # 包みは BaseClient を継承しないが、使われる操作と属性は元のクライアントに任せている
-        client = cast(BaseClient, LeadingThinkingStrippedClient(self._client))
+        client = cast(BaseClient, ThinkingStrippedClient(self._client))
         return BedrockConverseModel(model_name, provider=BedrockProvider(bedrock_client=client))
 
     def create_embedder(self) -> Embedder:
