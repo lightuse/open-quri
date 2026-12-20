@@ -9,6 +9,9 @@ import json
 import time
 from typing import Any
 
+import pytest
+from botocore.exceptions import TokenRetrievalError
+
 from src.infrastructure.embeddings import BEDROCK_EMBEDDING_MODEL, BedrockEmbedder
 
 
@@ -51,3 +54,11 @@ class TestBedrockEmbedder:
 
     def test_埋め込みの種類はTitanの埋め込みモデルである(self) -> None:
         assert BedrockEmbedder(RecordingBedrockClient()).model == BEDROCK_EMBEDDING_MODEL
+
+    async def test_AWSのログインが切れていればログイン方法を示して失敗する(self) -> None:
+        class ExpiredLoginClient:
+            def invoke_model(self, **_: Any) -> dict[str, Any]:
+                raise TokenRetrievalError(provider="sso", error_msg="Token has expired")
+
+        with pytest.raises(RuntimeError, match="(?s)Token has expired.*aws sso login"):
+            await BedrockEmbedder(ExpiredLoginClient()).embed_batch(["あ", "い"])

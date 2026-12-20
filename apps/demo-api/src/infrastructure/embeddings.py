@@ -9,12 +9,19 @@ demo-api を動かすためのもの。BedrockEmbedder は、講座の AWS 環�
 from typing import Literal, Protocol
 
 from botocore.client import BaseClient
+from botocore.exceptions import (
+    CredentialRetrievalError,
+    NoCredentialsError,
+    SSOError,
+    TokenRetrievalError,
+)
 from google import genai
 from google.genai import types
 from openai import AsyncOpenAI
 from pydantic_ai.embeddings.bedrock import BedrockEmbeddingModel, BedrockEmbeddingSettings
 from pydantic_ai.providers.bedrock import BedrockProvider
 
+from src.infrastructure.bedrock_client import LOGIN_GUIDE
 from src.infrastructure.index_db import EmbeddingModel
 
 OPENAI_EMBEDDING_MODEL = EmbeddingModel(name="text-embedding-3-large", dimensions=3072)
@@ -23,6 +30,12 @@ GEMINI_EMBEDDING_MODEL = EmbeddingModel(name="gemini-embedding-001", dimensions=
 BEDROCK_EMBEDDING_MODEL = EmbeddingModel(name="amazon.titan-embed-text-v2:0", dimensions=1024)
 # Titan は 1 回に 1 件しか埋め込めないため並べて呼ぶ。索引づくりで利用枠を使い切らないように抑える
 _BEDROCK_MAX_CONCURRENCY = 5
+_AWS_LOGIN_ERRORS = (
+    CredentialRetrievalError,
+    NoCredentialsError,
+    SSOError,
+    TokenRetrievalError,
+)
 
 
 class Embedder(Protocol):
@@ -120,5 +133,14 @@ class BedrockEmbedder:
     async def _embed(
         self, texts: list[str], *, input_type: Literal["query", "document"]
     ) -> list[list[float]]:
-        result = await self._model.embed(texts, input_type=input_type)
+        try:
+            result = await self._model.embed(texts, input_type=input_type)
+        except ExceptionGroup as group:
+            # 並べて呼ぶので、ログイン切れは同じエラーのまとまりで届く
+            login_errors = group.subgroup(_AWS_LOGIN_ERRORS)
+            if login_errors is None:
+                raise
+            raise RuntimeError(
+                f"AWS の認証に失敗しました: {login_errors.exceptions[0]}\n{LOGIN_GUIDE}"
+            ) from group
         return [list(e) for e in result.embeddings]

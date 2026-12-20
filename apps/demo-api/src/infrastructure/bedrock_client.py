@@ -5,7 +5,7 @@ from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.exceptions import ProfileNotFound
 
-_LOGIN_GUIDE = (
+LOGIN_GUIDE = (
     "LLM_PROVIDER=bedrock では、AWS の認証情報が必要です。\n"
     "AWS にログインし、使うプロファイル名を .env の AWS_PROFILE に設定してください:\n"
     "  aws sso login --profile <プロファイル名>"
@@ -27,9 +27,9 @@ def create_bedrock_client(*, region: str, profile: str) -> BaseClient:
     try:
         session = boto3.Session(region_name=region, profile_name=profile or None)
     except ProfileNotFound as e:
-        raise RuntimeError(f"AWS のプロファイルが見つかりません: {profile}\n{_LOGIN_GUIDE}") from e
+        raise RuntimeError(f"AWS のプロファイルが見つかりません: {profile}\n{LOGIN_GUIDE}") from e
     if session.get_credentials() is None:
-        raise RuntimeError(f"AWS の認証情報が見つかりません。\n{_LOGIN_GUIDE}")
+        raise RuntimeError(f"AWS の認証情報が見つかりません。\n{LOGIN_GUIDE}")
     return session.client(
         "bedrock-runtime",
         config=Config(retries={"mode": "standard", "total_max_attempts": 5}),
