@@ -2,20 +2,40 @@
 
 OpenAIEmbedder は matsuolab/quri の `infra/s3_vectors/helpers.py` の embed_text と同じモデル・
 呼び出しをローカル用に切り出したもの。GeminiEmbedder は、Gemini API の無料枠だけで
-demo-api を動かすためのもの。どちらもクエリ埋め込みは利用者自身の API キーで生成する。
+demo-api を動かすためのもの。BedrockEmbedder は、講座の AWS 環境で動かすためのもの。
+どれもクエリ埋め込みは利用者自身の認証情報（API キーか AWS のログイン）で生成する。
 """
 
 from typing import Literal, Protocol
 
+from botocore.client import BaseClient
+from botocore.exceptions import (
+    CredentialRetrievalError,
+    NoCredentialsError,
+    SSOError,
+    TokenRetrievalError,
+)
 from google import genai
 from google.genai import types
 from openai import AsyncOpenAI
+from pydantic_ai.embeddings.bedrock import BedrockEmbeddingModel, BedrockEmbeddingSettings
+from pydantic_ai.providers.bedrock import BedrockProvider
 
+from src.infrastructure.bedrock_client import LOGIN_GUIDE
 from src.infrastructure.index_db import EmbeddingModel
 
 OPENAI_EMBEDDING_MODEL = EmbeddingModel(name="text-embedding-3-large", dimensions=3072)
 # 総当たりのコサイン類似度を Python で計算するため、既定の 3072 次元より小さい 768 次元にする
 GEMINI_EMBEDDING_MODEL = EmbeddingModel(name="gemini-embedding-001", dimensions=768)
+BEDROCK_EMBEDDING_MODEL = EmbeddingModel(name="amazon.titan-embed-text-v2:0", dimensions=1024)
+# Titan は 1 回に 1 件しか埋め込めないため並べて呼ぶ。索引づくりで利用枠を使い切らないように抑える
+_BEDROCK_MAX_CONCURRENCY = 5
+_AWS_LOGIN_ERRORS = (
+    CredentialRetrievalError,
+    NoCredentialsError,
+    SSOError,
+    TokenRetrievalError,
+)
 
 
 class Embedder(Protocol):
@@ -86,3 +106,41 @@ class GeminiEmbedder:
         if resp.embeddings is None:
             raise ValueError("Gemini API の応答に埋め込みが含まれていません")
         return [list(e.values or []) for e in resp.embeddings]
+
+
+class BedrockEmbedder:
+    """Amazon Bedrock の Titan による Embedder 実装"""
+
+    model = BEDROCK_EMBEDDING_MODEL
+
+    def __init__(self, client: BaseClient):
+        self._model = BedrockEmbeddingModel(
+            self.model.name,
+            provider=BedrockProvider(bedrock_client=client),
+            settings=BedrockEmbeddingSettings(
+                dimensions=self.model.dimensions,
+                bedrock_max_concurrency=_BEDROCK_MAX_CONCURRENCY,
+            ),
+        )
+
+    async def embed(self, text: str) -> list[float]:
+        (vector,) = await self._embed([text], input_type="query")
+        return vector
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return await self._embed(texts, input_type="document")
+
+    async def _embed(
+        self, texts: list[str], *, input_type: Literal["query", "document"]
+    ) -> list[list[float]]:
+        try:
+            result = await self._model.embed(texts, input_type=input_type)
+        except ExceptionGroup as group:
+            # 並べて呼ぶので、ログイン切れは同じエラーのまとまりで届く
+            login_errors = group.subgroup(_AWS_LOGIN_ERRORS)
+            if login_errors is None:
+                raise
+            raise RuntimeError(
+                f"AWS の認証に失敗しました: {login_errors.exceptions[0]}\n{LOGIN_GUIDE}"
+            ) from group
+        return [list(e) for e in result.embeddings]

@@ -157,6 +157,31 @@ def write_fixture_materials(materials_dir: Path) -> None:
 
 
 @pytest.fixture
+def isolated_aws_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """開発者の AWS の設定とログインを読まないようにする"""
+    for name in (
+        "AWS_PROFILE",
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-aws-config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "no-aws-credentials"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+
+@pytest.fixture
+def fake_aws_credentials(isolated_aws_env: None, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ARG001
+    """AWS にログインしていることにする（通信すると失敗する偽の認証情報）"""
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "fake-id")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
+
+
+@pytest.fixture
 def materials_dir(tmp_path: Path) -> Path:
     path = tmp_path / "materials"
     write_fixture_materials(path)

@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic_settings import BaseSettings
 
 # チャット応答と質問の埋め込みに使う API の提供元。索引を作るときにも同じ値を使う
-LlmProviderName = Literal["openai", "gemini"]
+LlmProviderName = Literal["openai", "gemini", "bedrock"]
 
 
 class AgentSettings(BaseSettings):
@@ -14,6 +14,9 @@ class AgentSettings(BaseSettings):
     llm_provider: LlmProviderName = "openai"
     openai_api_key: str = ""
     gemini_api_key: str = ""
+    # Bedrock を呼ぶリージョンと、AWS プロファイル（空なら AWS の標準の順序で認証情報を探す）
+    aws_region: str = "ap-northeast-1"
+    aws_profile: str = ""
     answer_agent_model_name: str = ""
     index_db_path: str = "data/index.sqlite"
     chat_db_path: str = "data/chat.sqlite"
@@ -26,17 +29,23 @@ class AgentSettings(BaseSettings):
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 
-    def require_api_key(self) -> str:
-        """LLM_PROVIDER に対応する API キーを返す。
+    def require_openai_api_key(self) -> str:
+        """OpenAI API キーを返す。
 
         Raises:
-            RuntimeError: そのキーが未設定の場合（設定方法を案内する）
+            RuntimeError: 未設定の場合（設定方法を案内する）
         """
-        match self.llm_provider:
-            case "openai":
-                api_key, env_name, placeholder = self.openai_api_key, "OPENAI_API_KEY", "openai"
-            case "gemini":
-                api_key, env_name, placeholder = self.gemini_api_key, "GEMINI_API_KEY", "gemini"
+        return self._require_api_key(self.openai_api_key, "OPENAI_API_KEY", "openai")
+
+    def require_gemini_api_key(self) -> str:
+        """Gemini API キーを返す。
+
+        Raises:
+            RuntimeError: 未設定の場合（設定方法を案内する）
+        """
+        return self._require_api_key(self.gemini_api_key, "GEMINI_API_KEY", "gemini")
+
+    def _require_api_key(self, api_key: str, env_name: str, placeholder: str) -> str:
         if not api_key:
             raise RuntimeError(
                 f"{env_name} が設定されていません（LLM_PROVIDER={self.llm_provider}）。\n"

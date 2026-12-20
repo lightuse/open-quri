@@ -111,7 +111,8 @@ class IndexEmbeddingModelMismatchError(Exception):
             f"  索引を作ったモデル: {found_text}\n"
             f"  検索に使うモデル:   {expected.name}（{expected.dimensions} 次元）\n"
             "索引を作ったときと同じ LLM_PROVIDER で起動するか、"
-            "いまの LLM_PROVIDER で build_index.py を実行して索引を作り直してください。"
+            "いまの LLM_PROVIDER 用の索引を INDEX_DB_PATH に指定してください。\n"
+            "その索引がなければ、reembed_index.py で元の索引を残したまま別のファイルに作れます。"
             "手順は apps/demo-api/README.md を参照してください。"
         )
 

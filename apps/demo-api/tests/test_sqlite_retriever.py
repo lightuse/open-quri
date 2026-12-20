@@ -221,7 +221,10 @@ class TestEnsureIndexEmbeddingModel:
         assert "fake-trigram" in message
         assert "gemini-embedding-001" in message
         assert "LLM_PROVIDER" in message
-        assert "build_index.py" in message
+        assert "INDEX_DB_PATH" in message
+        assert "reembed_index.py" in message
+        # build_index.py は出力先の索引を消して作り直すため、配布された索引を失うおそれがある
+        assert "build_index.py" not in message
 
     def test_同じモデル名でも次元数が違えばエラーになる(
         self, index_conn: sqlite3.Connection
