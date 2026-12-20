@@ -75,6 +75,9 @@ uv run uvicorn "src.main:create_app" --factory --reload --host 127.0.0.1 --port 
 - 索引は起動時にメモリへ読み込みます。計算に `numpy`（BSD-3-Clause など）を使うのは、全チャンクとの比較を
   Python のループで行うと 1 回に 1 秒以上かかるためです
 
+2 つの方式やプロンプトの変更を比べるには、[`scripts/evaluate_answers.py`](scripts/evaluate_answers.py) を使います。
+[`eval/questions.json`](eval/questions.json) の質問を繰り返し送り、方式名を隠した採点用の文書を作り、採点をまとめます。
+
 ## トレースを読む
 
 `QURI_TRACE=1` で起動すると、質問ごとに回答までの流れ（トレース）を、demo-api のターミナルと
