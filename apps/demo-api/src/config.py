@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic_settings import BaseSettings
 
 # チャット応答と質問の埋め込みに使う API の提供元。索引を作るときにも同じ値を使う
-LlmProviderName = Literal["openai", "gemini"]
+LlmProviderName = Literal["openai", "gemini", "bedrock"]
 
 
 class AgentSettings(BaseSettings):

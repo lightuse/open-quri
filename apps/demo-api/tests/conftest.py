@@ -175,6 +175,13 @@ def isolated_aws_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 @pytest.fixture
+def fake_aws_credentials(isolated_aws_env: None, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ARG001
+    """AWS にログインしていることにする（通信すると失敗する偽の認証情報）"""
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "fake-id")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
+
+
+@pytest.fixture
 def materials_dir(tmp_path: Path) -> Path:
     path = tmp_path / "materials"
     write_fixture_materials(path)

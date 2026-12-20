@@ -7,12 +7,8 @@ from src.infrastructure.bedrock_client import create_bedrock_client
 
 @pytest.mark.usefixtures("isolated_aws_env")
 class TestCreateBedrockClient:
-    def test_認証情報があれば指定したリージョンのクライアントを作る(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "fake-id")
-        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
-
+    @pytest.mark.usefixtures("fake_aws_credentials")
+    def test_認証情報があれば指定したリージョンのクライアントを作る(self) -> None:
         client = create_bedrock_client(region="ap-northeast-1", profile="")
 
         assert client.meta.region_name == "ap-northeast-1"
