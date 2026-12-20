@@ -8,6 +8,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from botocore.client import BaseClient
+from botocore.eventstream import EventStream
 
 _OPEN = "<thinking>"
 _CLOSE = "</thinking>"
@@ -78,6 +79,19 @@ def _text_event(index: int, text: str) -> dict[str, Any]:
     return {"contentBlockDelta": {"contentBlockIndex": index, "delta": {"text": text}}}
 
 
+class _LeadingThinkingStrippedStream:
+    """思考の文章を取り除いた応答。閉じると元の応答も閉じ、Bedrock の生成を止める"""
+
+    def __init__(self, stream: EventStream):
+        self._stream = stream
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        return strip_leading_thinking(self._stream)
+
+    def close(self) -> None:
+        self._stream.close()
+
+
 class LeadingThinkingStrippedClient:
     """converse_stream の応答から思考の文章を取り除く、Bedrock クライアントの包み"""
 
@@ -87,7 +101,7 @@ class LeadingThinkingStrippedClient:
     def converse_stream(self, **params: Any) -> dict[str, Any]:
         """元のクライアントで呼び出し、応答の stream だけを差し替える"""
         response = self._client.converse_stream(**params)
-        return {**response, "stream": strip_leading_thinking(response["stream"])}
+        return {**response, "stream": _LeadingThinkingStrippedStream(response["stream"])}
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)

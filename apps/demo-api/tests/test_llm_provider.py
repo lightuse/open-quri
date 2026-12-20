@@ -71,7 +71,7 @@ class TestBedrockLlmProvider:
                 {"messageStop": {"stopReason": "end_turn"}},
                 {"metadata": {"usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}}},
             ]
-            return {"stream": iter(events), "ResponseMetadata": {"RequestId": "r1"}}
+            return {"stream": (e for e in events), "ResponseMetadata": {"RequestId": "r1"}}
 
         monkeypatch.setattr(bedrock_client, "converse_stream", converse_stream)
         model = BedrockLlmProvider(bedrock_client).create_chat_model("amazon.nova-lite-v1:0")

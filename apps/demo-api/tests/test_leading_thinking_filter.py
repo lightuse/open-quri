@@ -1,11 +1,15 @@
 """回答の先頭にある思考の文章の除去（strip_leading_thinking）のテスト"""
 
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Iterable, Iterator
+from typing import Any, cast
 
 import pytest
+from botocore.client import BaseClient
 
-from src.infrastructure.leading_thinking_filter import strip_leading_thinking
+from src.infrastructure.leading_thinking_filter import (
+    LeadingThinkingStrippedClient,
+    strip_leading_thinking,
+)
 
 
 def _delta(text: str, index: int = 0) -> dict[str, Any]:
@@ -89,3 +93,37 @@ class TestStripLeadingThinking:
         ]
 
         assert list(strip_leading_thinking(events)) == events
+
+
+class FakeEventStream:
+    """botocore の EventStream の代わり。閉じられたかを記録する"""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self._events = events
+        self.closed = False
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        return iter(self._events)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeStreamClient:
+    def __init__(self, stream: FakeEventStream) -> None:
+        self._stream = stream
+
+    def converse_stream(self, **_: Any) -> dict[str, Any]:
+        return {"stream": self._stream}
+
+
+class TestLeadingThinkingStrippedClient:
+    def test_応答を途中で閉じるとBedrockの生成も止める(self) -> None:
+        original = FakeEventStream([_delta("答"), _delta("え"), _stop()])
+        client = LeadingThinkingStrippedClient(cast(BaseClient, FakeStreamClient(original)))
+        stream = client.converse_stream()["stream"]
+        assert next(iter(stream)) == _delta("答")
+
+        stream.close()
+
+        assert original.closed
