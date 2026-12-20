@@ -44,6 +44,7 @@ from quri_chat_core.infrastructure.pydantic_ai_engine import (
     _CitationMarkerFilter,
 )
 from quri_chat_core.infrastructure.retrieval_first_prompt import (
+    NOT_STATED_NUMBER,
     build_instructions,
     build_user_prompt,
     material_label,
@@ -195,7 +196,7 @@ def _answer_basis(
     if not numbers:
         return None
     return DeclaredAnswerBasis(
-        answer_type="grounded",
+        answer_type="not_in_materials" if set(numbers) == {NOT_STATED_NUMBER} else "grounded",
         declared_ids=tuple(f"S{n}" for n in numbers),
         accepted_ids=tuple(block.block_id for block in cited),
         rejected=tuple(
@@ -205,7 +206,9 @@ def _answer_basis(
 
 
 def _rejection(number: int, blocks: Sequence[RetrievedBlock]) -> RejectedBlockId | None:
-    """出典に出さない番号と、その理由。出すなら None"""
+    """出典に出せなかった番号と、その理由。出すか、資料の番号でなければ None"""
+    if number == NOT_STATED_NUMBER:
+        return None
     if not 1 <= number <= len(blocks):
         return RejectedBlockId(block_id=f"S{number}", reason="not_returned")
     if not blocks[number - 1].visible:

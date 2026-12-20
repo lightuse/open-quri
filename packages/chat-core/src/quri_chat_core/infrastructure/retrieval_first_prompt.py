@@ -4,6 +4,10 @@ from quri_chat_core.application.material_search import MaterialSearchResult
 from quri_chat_core.domain.retrieval import RetrievedBlock
 from quri_chat_core.domain.value_objects.resolved_scope import ResolvedScope
 
+# 全体の指示には入れない。誤解を正す文にもこの番号を付けてしまい、必要な出典が落ちる
+NOT_STATED_NUMBER = 0
+_NOT_STATED_MARK = f'[S{NOT_STATED_NUMBER}], which means "not stated in the materials"'
+
 _INSTRUCTIONS = (
     "You are an educational assistant for a course. Answer the student's question in the "
     "language of the latest user message.\n"
@@ -59,8 +63,10 @@ def _materials_section(result: MaterialSearchResult | None) -> str:
             "referenced. Do not answer from general knowledge."
         )
     notes = [
-        f"There is no course material for {lecture}. Say so, and do not present the content of "
-        f"another lecture as that of {lecture}."
+        f"There is no course material for {lecture}. Tell the student, in the language of the "
+        f"question, that the materials do not cover {lecture}, and put {_NOT_STATED_MARK}, after "
+        f"that statement. Do not repeat the question, and do not present the content of another "
+        f"lecture as that of {lecture}."
         for lecture in result.missing_lectures
     ]
     notes += [
@@ -70,7 +76,11 @@ def _materials_section(result: MaterialSearchResult | None) -> str:
         for lecture in result.out_of_scope_lectures
     ]
     if not result.blocks:
-        notes.append("No course material was found for this question. Say so clearly.")
+        notes.append(
+            "No course material was found for this question. Tell the student so clearly, in "
+            "the language of the question, and put "
+            f"{_NOT_STATED_MARK}, after that statement."
+        )
         return "\n".join(notes)
     materials = "\n\n".join(
         f"[S{number}] {material_label(block)}\n{block.content}"

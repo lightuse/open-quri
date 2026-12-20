@@ -52,9 +52,12 @@ class TraceToolCall:
 
 @dataclass(frozen=True)
 class DeclaredAnswerBasis:
-    """モデルが record_answer_basis で申告した根拠と、アプリが引用に採った ID・外した ID"""
+    """モデルが申告した根拠と、アプリが引用に採った ID・外した ID
 
-    answer_type: AnswerType
+    answer_type の not_in_materials は、資料に書かれていないとだけ答えたことを表す。
+    """
+
+    answer_type: AnswerType | Literal["not_in_materials"]
     declared_ids: tuple[str, ...]
     accepted_ids: tuple[UUID, ...]
     rejected: tuple[RejectedBlockId, ...]
