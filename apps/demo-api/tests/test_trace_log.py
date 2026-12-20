@@ -175,7 +175,7 @@ class TestFormatTraceText:
     def test_申告がなかった回答はそのことを出す(self) -> None:
         text = format_trace_text(_record(answer_basis=None, citations=()))
 
-        assert "[answer basis] 申告なし（record_answer_basis が呼ばれていない）\n" in text
+        assert "[answer basis] 申告なし（根拠にした教材の申告がない）\n" in text
         assert "[citations]   なし\n" in text
 
     def test_外した理由をそれぞれ言葉で出す(self) -> None:

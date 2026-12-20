@@ -12,6 +12,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from quri_chat_core.application.chat_engine import ChatEngine
 from quri_chat_core.infrastructure.agent_factory import DEFAULT_USAGE_LIMITS
+from quri_chat_core.infrastructure.agent_run_state import RetrievalToolFactory
+from quri_chat_core.infrastructure.pydantic_ai_engine import PydanticAIChatEngine
+from quri_chat_core.infrastructure.retrieval_first_engine import RetrievalFirstChatEngine
 from quri_chat_core.retriever import build_retrieval_tool_factory
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -19,9 +22,11 @@ from src.application.chat import ChatUseCase
 from src.config import AgentSettings, LlmProviderName
 from src.infrastructure.catalog_query_service import CatalogQueryService
 from src.infrastructure.chat_db import init_chat_db
+from src.infrastructure.embeddings import Embedder
 from src.infrastructure.index_db import connect_index, ensure_index_embedding_model
 from src.infrastructure.llm_provider import LlmProvider, create_llm_provider
 from src.infrastructure.repositories.thread_repository import SqliteThreadRepository
+from src.infrastructure.retrieval.hybrid_material_search import HybridMaterialSearch
 from src.infrastructure.retrieval.sqlite_retriever import (
     SqliteKeywordRetriever,
     SqliteVectorRetriever,
@@ -70,6 +75,65 @@ def build_trace_log(settings: AgentSettings) -> TraceLog | None:
     )
 
 
+def build_chat_engine(
+    settings: AgentSettings,
+    *,
+    index_conn: sqlite3.Connection,
+    llm_provider: LlmProvider,
+    trace_log: TraceLog | None,
+) -> ChatEngine:
+    """ANSWER_FLOW に応じた回答の手順を組み立てる
+
+    Raises:
+        IndexEmbeddingModelMismatchError: 索引の埋め込みモデルが LLM_PROVIDER の埋め込みと違う
+    """
+    model = llm_provider.create_chat_model(settings.answer_agent_model_name)
+    embedder = llm_provider.create_embedder()
+    # IndexEmbeddingModelMismatchError を伝播（違うモデルの埋め込みでは検索が的外れになる）
+    ensure_index_embedding_model(index_conn, embedder.model)
+    trace_sink = trace_log.receive if trace_log is not None else None
+    match settings.answer_flow:
+        case "retrieval_first":
+            return RetrievalFirstChatEngine(
+                model=model,
+                search=HybridMaterialSearch.from_index(index_conn, embedder),
+                trace_sink=trace_sink,
+            )
+        case "agent":
+            return PydanticAIChatEngine(
+                model=model,
+                tool_factories=_retrieval_tool_factories(index_conn, embedder),
+                usage_limits=DEFAULT_USAGE_LIMITS,
+                trace_sink=trace_sink,
+            )
+
+
+def _retrieval_tool_factories(
+    index_conn: sqlite3.Connection, embedder: Embedder
+) -> list[RetrievalToolFactory]:
+    """モデルが呼ぶ検索ツール。名前と説明は matsuolab/quri の検索ツールと同一にする"""
+    return [
+        build_retrieval_tool_factory(
+            SqliteKeywordRetriever(index_conn),
+            tool_name="keyword_search",
+            description=(
+                "Search course materials by keyword using ILIKE matching.\n\n"
+                "Args:\n"
+                "    query: Space-separated keywords. Wrap multi-word phrases in double quotes "
+                'to keep them together, e.g. `"Fast R-CNN" perceptron "machine learning"`. '
+                "Each token is matched independently with OR logic.\n"
+            ),
+        ),
+        build_retrieval_tool_factory(
+            SqliteVectorRetriever(index_conn, embedder),
+            tool_name="vector_search",
+            description=(
+                "Search course materials by semantic similarity.\n\nArgs:\n    query: Search query\n"
+            ),
+        ),
+    ]
+
+
 def create_app(
     settings: AgentSettings | None = None,
     *,
@@ -113,38 +177,11 @@ def create_app(
 
     # エンジン構築（テスト時は注入されたエンジンを使用）
     if chat_engine is None:
-        if llm_provider is None:
-            llm_provider = create_llm_provider(settings)
-        model = llm_provider.create_chat_model(settings.answer_agent_model_name)
-        embedder = llm_provider.create_embedder()
-        # IndexEmbeddingModelMismatchError を伝播（違うモデルの埋め込みでは検索が的外れになる）
-        ensure_index_embedding_model(_index_conn, embedder.model)
-        # ツール名・説明は matsuolab/quri の検索ツール（keyword_search_tool / material_search_tool）と同一にする
-        keyword_factory = build_retrieval_tool_factory(
-            SqliteKeywordRetriever(_index_conn),
-            tool_name="keyword_search",
-            description=(
-                "Search course materials by keyword using ILIKE matching.\n\n"
-                "Args:\n"
-                "    query: Space-separated keywords. Wrap multi-word phrases in double quotes "
-                'to keep them together, e.g. `"Fast R-CNN" perceptron "machine learning"`. '
-                "Each token is matched independently with OR logic.\n"
-            ),
-        )
-        vector_factory = build_retrieval_tool_factory(
-            SqliteVectorRetriever(_index_conn, embedder),
-            tool_name="vector_search",
-            description=(
-                "Search course materials by semantic similarity.\n\nArgs:\n    query: Search query\n"
-            ),
-        )
-        from quri_chat_core.infrastructure.pydantic_ai_engine import PydanticAIChatEngine
-
-        chat_engine = PydanticAIChatEngine(
-            model=model,
-            tool_factories=[keyword_factory, vector_factory],
-            usage_limits=DEFAULT_USAGE_LIMITS,
-            trace_sink=trace_log.receive if trace_log is not None else None,
+        chat_engine = build_chat_engine(
+            settings,
+            index_conn=_index_conn,
+            llm_provider=llm_provider or create_llm_provider(settings),
+            trace_log=trace_log,
         )
 
     # アプリケーション層の構築

@@ -7,6 +7,9 @@ from pydantic_settings import BaseSettings
 # チャット応答と質問の埋め込みに使う API の提供元。索引を作るときにも同じ値を使う
 LlmProviderName = Literal["openai", "gemini", "bedrock"]
 
+# 回答の手順。agent は検索をモデルに任せ、retrieval_first は先に検索してからモデルを 1 回だけ呼ぶ
+AnswerFlow = Literal["agent", "retrieval_first"]
+
 
 class AgentSettings(BaseSettings):
     """アプリケーション設定"""
@@ -18,6 +21,7 @@ class AgentSettings(BaseSettings):
     aws_region: str = "ap-northeast-1"
     aws_profile: str = ""
     answer_agent_model_name: str = ""
+    answer_flow: AnswerFlow = "agent"
     index_db_path: str = "data/index.sqlite"
     chat_db_path: str = "data/chat.sqlite"
     materials_dir: str = "data/materials"

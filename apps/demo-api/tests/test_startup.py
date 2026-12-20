@@ -134,6 +134,14 @@ class TestValidateSettings:
         with pytest.raises(RuntimeError, match="例: amazon.nova-lite-v1:0"):
             validate_settings(settings)
 
+    def test_ANSWER_FLOWを指定しなければagentを使う(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ANSWER_FLOW", raising=False)
+        assert AgentSettings(_env_file=None).answer_flow == "agent"
+
+    def test_対応していないANSWER_FLOWは設定の読み込みで拒否される(self) -> None:
+        with pytest.raises(ValidationError, match="answer_flow"):
+            AgentSettings(answer_flow="other")  # type: ignore[arg-type]
+
     def test_対応していないLLM_PROVIDERは設定の読み込みで拒否される(self) -> None:
         with pytest.raises(ValidationError, match="llm_provider"):
             AgentSettings(llm_provider="anthropic")  # type: ignore[arg-type]
