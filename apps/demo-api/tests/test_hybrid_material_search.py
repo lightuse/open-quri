@@ -91,7 +91,7 @@ class TestHybridMaterialSearch:
 
         search = HybridMaterialSearch.from_index(conn, FirstLectureEmbedder())
 
-        result = await search.search("uv", None)
+        result = await search.search("uv", previous_question=None, scope=None)
 
         sources = {block.title: block.retrieval_source for block in result.blocks}
         assert sources["第10回 講義資料"] == "vector"
@@ -104,12 +104,14 @@ class TestHybridMaterialSearch:
             ("第3回の環境について", "lecture-03"),
             ("第３回の環境について", "lecture-03"),
             ("第 10 回の環境について", "lecture-10"),
+            ("第一回の環境について", "lecture-01"),
+            ("第十回の環境について", "lecture-10"),
         ],
     )
     async def test_質問にある回の教材を優先する(
         self, search: HybridMaterialSearch, question: str, lecture: str
     ) -> None:
-        result = await search.search(question, None)
+        result = await search.search(question, previous_question=None, scope=None)
 
         assert result.blocks[0].lecture_slug == lecture
         assert result.missing_lectures == ()
@@ -117,12 +119,16 @@ class TestHybridMaterialSearch:
     async def test_複数の回を比べる質問では両方の回の教材を先に返す(
         self, search: HybridMaterialSearch
     ) -> None:
-        result = await search.search("第1回と第10回の環境の違いは？", None)
+        result = await search.search(
+            "第1回と第10回の環境の違いは？", previous_question=None, scope=None
+        )
 
         assert {b.lecture_slug for b in result.blocks[:2]} == {"lecture-01", "lecture-10"}
 
     async def test_教材のない回を伝える(self, search: HybridMaterialSearch) -> None:
-        result = await search.search("第9回の宿題では何をしますか？", None)
+        result = await search.search(
+            "第9回の宿題では何をしますか？", previous_question=None, scope=None
+        )
 
         assert result.missing_lectures == ("第9回",)
 
@@ -136,28 +142,55 @@ class TestHybridMaterialSearch:
             lecture_name="第3回",
         )
 
-        result = await search.search("第1回の環境との違いは？", scope)
+        result = await search.search("第1回の環境との違いは？", previous_question=None, scope=scope)
 
         assert {b.lecture_slug for b in result.blocks} == {"lecture-03"}
         assert result.missing_lectures == ()
+        assert result.out_of_scope_lectures == ("第1回",)
+
+    async def test_範囲の中の回は範囲の外とは言わない(self, search: HybridMaterialSearch) -> None:
+        scope = ResolvedScope(course_slug="c", course_name="実践講座")
+
+        result = await search.search("第1回の環境は？", previous_question=None, scope=scope)
+
+        assert result.out_of_scope_lectures == ()
+
+    async def test_続けての質問に回があれば直前の質問の回は引きずらない(
+        self, search: HybridMaterialSearch
+    ) -> None:
+        result = await search.search(
+            "では第3回では？", previous_question="第9回の宿題は？", scope=None
+        )
+
+        assert result.missing_lectures == ()
+        assert result.blocks[0].lecture_slug == "lecture-03"
+
+    async def test_続けての質問に回がなければ直前の質問の回を使う(
+        self, search: HybridMaterialSearch
+    ) -> None:
+        result = await search.search(
+            "それを詳しく", previous_question="第10回の監視とは？", scope=None
+        )
+
+        assert result.blocks[0].lecture_slug == "lecture-10"
 
     async def test_別のコースのスコープでは何も返さない(self, search: HybridMaterialSearch) -> None:
         scope = ResolvedScope(course_slug="other", course_name="別の講座")
 
-        result = await search.search("環境", scope)
+        result = await search.search("環境", previous_question=None, scope=scope)
 
         assert result.blocks == ()
 
     async def test_ほぼ同じ内容の教材は見せるほうを1つだけ残す(
         self, search: HybridMaterialSearch
     ) -> None:
-        result = await search.search("勾配降下法", None)
+        result = await search.search("勾配降下法", previous_question=None, scope=None)
 
         same = [t for t in _titles(result) if t in ("第3回 講義資料", "第3回 文字起こし")]
         assert same == ["第3回 講義資料"]
 
     async def test_見せない資料も結果に含める(self, search: HybridMaterialSearch) -> None:
-        result = await search.search("締切は夕方五時", None)
+        result = await search.search("締切は夕方五時", previous_question=None, scope=None)
 
         assert "第1回 文字起こし" in _titles(result)
 
@@ -168,7 +201,7 @@ class TestHybridMaterialSearch:
         connection = connect_index(await _index(tmp_path, lectures))
 
         result = await HybridMaterialSearch.from_index(connection, FakeEmbedder()).search(
-            "環境の説明", None
+            "環境の説明", previous_question=None, scope=None
         )
 
         connection.close()
@@ -177,10 +210,18 @@ class TestHybridMaterialSearch:
     async def test_埋め込みが失敗しても語の一致で返す(self, conn: sqlite3.Connection) -> None:
         search = HybridMaterialSearch.from_index(conn, FailingEmbedder())
 
-        result = await search.search("エージェント", None)
+        result = await search.search("エージェント", previous_question=None, scope=None)
 
         assert _titles(result) == ["第3回 演習資料"]
         assert result.blocks[0].retrieval_source == "keyword"
+
+    async def test_埋め込みが失敗し語も一致しなければ教材がないとは言わず例外を出す(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        search = HybridMaterialSearch.from_index(conn, FailingEmbedder())
+
+        with pytest.raises(MaterialSearchError):
+            await search.search("それはなぜですか？", previous_question=None, scope=None)
 
     async def test_両方の検索が失敗したら例外を出す(
         self, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
@@ -193,25 +234,29 @@ class TestHybridMaterialSearch:
         monkeypatch.setattr(search, "_rank_by_words", fail)
 
         with pytest.raises(MaterialSearchError):
-            await search.search("エージェント", None)
+            await search.search("エージェント", previous_question=None, scope=None)
 
     @pytest.mark.parametrize("question", ["？？？", "🙂", " "])
     async def test_記号だけの質問でも失敗しない(
         self, search: HybridMaterialSearch, question: str
     ) -> None:
-        await search.search(question, None)  # 例外なし
+        await search.search(question, previous_question=None, scope=None)  # 例外なし
 
     async def test_読み込んだ後は接続を使わない(self, conn: sqlite3.Connection) -> None:
         search = HybridMaterialSearch.from_index(conn, FakeEmbedder())
         conn.close()
 
-        assert (await search.search("エージェント", None)).blocks
+        assert (await search.search("エージェント", previous_question=None, scope=None)).blocks
 
     async def test_同時に検索しても結果が混ざらない(self, search: HybridMaterialSearch) -> None:
         questions = ["第1回の環境", "第3回のエージェント"]
-        expected = [_titles(await search.search(q, None)) for q in questions]
+        expected = [
+            _titles(await search.search(q, previous_question=None, scope=None)) for q in questions
+        ]
 
-        results = await asyncio.gather(*(search.search(q, None) for q in questions * 50))
+        results = await asyncio.gather(
+            *(search.search(q, previous_question=None, scope=None) for q in questions * 50)
+        )
 
         assert [_titles(r) for r in results] == expected * 50
 
@@ -221,7 +266,9 @@ async def test_講義名に回の番号がない教材では教材のない回�
 ) -> None:
     search = HybridMaterialSearch.from_index(index_conn, FakeEmbedder())
 
-    result = await search.search("第3回のパーセプトロンについて", None)
+    result = await search.search(
+        "第3回のパーセプトロンについて", previous_question=None, scope=None
+    )
 
     assert result.blocks
     assert result.missing_lectures == ()

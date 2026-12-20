@@ -51,10 +51,16 @@ class FakeSearch:
     """決めた結果か例外を返し、検索に渡された文を記録する"""
 
     outcome: MaterialSearchResult | MaterialSearchError
-    queries: list[str] = field(default_factory=list)
+    questions: list[tuple[str, str | None]] = field(default_factory=list)
 
-    async def search(self, query: str, scope: ResolvedScope | None) -> MaterialSearchResult:  # noqa: ARG002
-        self.queries.append(query)
+    async def search(
+        self,
+        question: str,
+        *,
+        previous_question: str | None,
+        scope: ResolvedScope | None,  # noqa: ARG002
+    ) -> MaterialSearchResult:
+        self.questions.append((question, previous_question))
         if isinstance(self.outcome, MaterialSearchError):
             raise self.outcome
         return self.outcome
@@ -88,8 +94,14 @@ class FakeModel:
         return "".join(str(p.content) for p in request.parts if isinstance(p, UserPromptPart))
 
 
-def _found(*blocks: RetrievedBlock, missing: Sequence[str] = ()) -> MaterialSearchResult:
-    return MaterialSearchResult(blocks=blocks, missing_lectures=tuple(missing))
+def _found(
+    *blocks: RetrievedBlock, missing: Sequence[str] = (), out_of_scope: Sequence[str] = ()
+) -> MaterialSearchResult:
+    return MaterialSearchResult(
+        blocks=blocks,
+        missing_lectures=tuple(missing),
+        out_of_scope_lectures=tuple(out_of_scope),
+    )
 
 
 async def _run(
@@ -187,7 +199,7 @@ class TestRetrievalFirstChatEngine:
         assert "[S2] 資料B\n資料Bの本文" in model.prompt
         assert "質問" in model.prompt
 
-    async def test_続けての質問では直前の質問もつなげて検索する(self) -> None:
+    async def test_続けての質問では直前の質問も検索に渡す(self) -> None:
         model, search = FakeModel("答え"), FakeSearch(_found(_block("資料A")))
         history = (
             _message(MessageRole.USER, "最初の質問"),
@@ -198,7 +210,7 @@ class TestRetrievalFirstChatEngine:
 
         await _run(model, search, message="それを詳しく", history=history)
 
-        assert search.queries == ["直前の質問\nそれを詳しく"]
+        assert search.questions == [("それを詳しく", "直前の質問")]
         assert "直前の答え" in str(model.calls[0][0])
 
     async def test_教材のない回をモデルに伝える(self) -> None:
@@ -207,6 +219,14 @@ class TestRetrievalFirstChatEngine:
         await _run(model, FakeSearch(_found(_block("資料A"), missing=["第9回"])))
 
         assert "第9回" in model.prompt
+
+    async def test_範囲の外の回は教材がないのではなく範囲の外だと伝える(self) -> None:
+        model = FakeModel("答え")
+
+        await _run(model, FakeSearch(_found(_block("資料A"), out_of_scope=["第5回"])))
+
+        assert "第5回 is outside the scope" in model.prompt
+        assert "There is no course material for 第5回" not in model.prompt
 
     async def test_根拠が見せない資料だけなら断りを付ける(self) -> None:
         search = FakeSearch(_found(_block("文字起こし", visible=False)))

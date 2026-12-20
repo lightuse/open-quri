@@ -32,7 +32,8 @@ _SAME_CONTENT_CHARS = 80
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9_\-\.]+|[ァ-ヴー]{3,}|[一-龥]{2,}")
 # どの質問にも出やすく、教材を絞り込めない語
 _COMMON_WORDS = frozenset({"教えてください", "何ですか", "どの", "場合", "演習", "宿題"})
-_LECTURE_NUMBER = re.compile(r"第\s*(\d+)\s*回")
+_LECTURE_NUMBER = re.compile(r"第\s*(\d+|[一二三四五六七八九十]+)\s*回")
+_KANJI_DIGITS = {c: n for n, c in enumerate("一二三四五六七八九", start=1)}
 
 _Mask = NDArray[np.bool_]
 
@@ -45,10 +46,18 @@ class _LoadedBlock:
     lecture_number: int | None
 
 
+def _to_int(number: str) -> int:
+    """算用数字か、99 までの漢数字を数にする"""
+    if number.isdecimal():
+        return int(number)
+    tens, ten, ones = number.rpartition("十")
+    return (_KANJI_DIGITS.get(tens, 1) * 10 if ten else 0) + _KANJI_DIGITS.get(ones, 0)
+
+
 def _lecture_numbers(text: str) -> list[int]:
-    """「第N回」の N を、現れた順に重複なく取り出す。全角の数字も読む"""
+    """「第N回」の N を、現れた順に重複なく取り出す。全角の数字と漢数字も読む"""
     normalized = unicodedata.normalize("NFKC", text)
-    return list(dict.fromkeys(int(n) for n in _LECTURE_NUMBER.findall(normalized)))
+    return list(dict.fromkeys(_to_int(n) for n in _LECTURE_NUMBER.findall(normalized)))
 
 
 def _normalize_rows(matrix: NDArray[np.float32]) -> NDArray[np.float32]:
@@ -98,19 +107,32 @@ class HybridMaterialSearch:
         chunk_blocks = np.array([position[chunk["block_id"]] for chunk in chunks], dtype=np.intp)
         return cls(blocks, _normalize_rows(vectors), chunk_blocks, embedder)
 
-    async def search(self, query: str, scope: ResolvedScope | None) -> MaterialSearchResult:
+    async def search(
+        self, question: str, *, previous_question: str | None, scope: ResolvedScope | None
+    ) -> MaterialSearchResult:
+        query = question if previous_question is None else f"{previous_question}\n{question}"
+        # 「では第8回では？」に前の質問の回を引きずらないよう、今の質問の回を先にみる
+        numbers = _lecture_numbers(question) or _lecture_numbers(query)
         try:
             embedding = np.array(await self._embedder.embed(query), dtype=np.float32)
         except Exception:
             logger.exception("質問の埋め込みに失敗したため、語の一致だけで検索します")
             embedding = None
         try:
-            return await asyncio.to_thread(self._select, query, embedding, scope)
+            result = await asyncio.to_thread(self._select, query, numbers, embedding, scope)
         except Exception as e:
             raise MaterialSearchError from e
+        if embedding is None and not result.blocks:
+            # 意味の検索ができていないので、教材がないとは言い切れない
+            raise MaterialSearchError
+        return result
 
     def _select(
-        self, query: str, embedding: NDArray[np.float32] | None, scope: ResolvedScope | None
+        self,
+        query: str,
+        numbers: Sequence[int],
+        embedding: NDArray[np.float32] | None,
+        scope: ResolvedScope | None,
     ) -> MaterialSearchResult:
         in_scope = self._mask(
             b.block.course_slug == scope.course_slug
@@ -119,7 +141,6 @@ class HybridMaterialSearch:
             else True
             for b in self._blocks
         )
-        numbers = _lecture_numbers(query)
         areas = [(in_scope, 1.0)]
         areas += [
             (in_scope & self._mask(b.lecture_number == n for b in self._blocks), _LECTURE_WEIGHT)
@@ -148,7 +169,7 @@ class HybridMaterialSearch:
                 )
                 for i in self._unique_contents(sorted(scores, key=lambda i: -scores[i]))
             ),
-            missing_lectures=self._missing_lectures(numbers, scope),
+            **self._unavailable_lectures(numbers, scope),
         )
 
     def _mask(self, values: Iterable[bool]) -> _Mask:
@@ -187,17 +208,29 @@ class HybridMaterialSearch:
                 chosen[key] = i
         return list(chosen.values())
 
-    def _missing_lectures(
+    def _unavailable_lectures(
         self, numbers: Sequence[int], scope: ResolvedScope | None
-    ) -> tuple[str, ...]:
-        """質問にあるが教材がない回。講義名に回の番号を使わない教材では判断しない"""
-        known = {
-            b.lecture_number
+    ) -> dict[str, tuple[str, ...]]:
+        """質問にある回のうち、教材がないものと、スコープの外のもの。
+
+        講義名に回の番号を使わない教材では、どちらとも判断しない。
+        """
+        numbered = [
+            b
             for b in self._blocks
             if b.lecture_number is not None
             and (scope is None or b.block.course_slug == scope.course_slug)
+        ]
+        known = {b.lecture_number for b in numbered}
+        searched = {
+            b.lecture_number
+            for b in numbered
+            if scope is None or scope.lecture_slug in (None, b.block.lecture_slug)
         }
-        return tuple(f"第{n}回" for n in numbers if known and n not in known)
+        return {
+            "missing_lectures": tuple(f"第{n}回" for n in numbers if known and n not in known),
+            "out_of_scope_lectures": tuple(f"第{n}回" for n in numbers if n in known - searched),
+        }
 
 
 def _load_block(row: sqlite3.Row) -> _LoadedBlock:

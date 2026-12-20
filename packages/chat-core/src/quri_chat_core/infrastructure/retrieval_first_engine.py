@@ -86,14 +86,14 @@ class RetrievalFirstChatEngine:
         """検索の様子、本文、出典、使用量の順に yield する"""
         started_at = datetime.now(UTC)
         started = time.monotonic()
-        query = _search_query(message, history)
+        previous = next((m.content for m in reversed(history) if m.role == MessageRole.USER), None)
         call_id = f"search_{uuid4()}"
 
         yield ToolCallStarted(tool_call_id=call_id, tool_name=_SEARCH_TOOL_NAME)
         yield ToolInputAvailable(
-            tool_call_id=call_id, tool_name=_SEARCH_TOOL_NAME, input={"query": query}
+            tool_call_id=call_id, tool_name=_SEARCH_TOOL_NAME, input={"query": message}
         )
-        result = await self._find_materials(query, resolved_scope)
+        result = await self._find_materials(message, previous, resolved_scope)
         blocks = result.blocks if result is not None else ()
         yield ToolOutputAvailable(
             tool_call_id=call_id,
@@ -138,7 +138,7 @@ class RetrievalFirstChatEngine:
                     tool_calls=(
                         TraceToolCall(
                             name=_SEARCH_TOOL_NAME,
-                            args={"query": query},
+                            args={"query": message, "previous_question": previous},
                             results=tuple(_tool_result(block) for block in blocks),
                         ),
                     ),
@@ -154,19 +154,15 @@ class RetrievalFirstChatEngine:
         yield TokenUsage(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
 
     async def _find_materials(
-        self, query: str, scope: ResolvedScope | None
+        self, question: str, previous_question: str | None, scope: ResolvedScope | None
     ) -> MaterialSearchResult | None:
         try:
-            return await self._search.search(query, scope)
+            return await self._search.search(
+                question, previous_question=previous_question, scope=scope
+            )
         except MaterialSearchError:
             logger.exception("教材の検索に失敗しました")
             return None
-
-
-def _search_query(message: str, history: tuple[Message, ...]) -> str:
-    """検索に使う文。「それを詳しく」だけでは検索できないので、直前の質問をつなげる"""
-    previous = next((m.content for m in reversed(history) if m.role == MessageRole.USER), None)
-    return message if previous is None else f"{previous}\n{message}"
 
 
 def _to_model_messages(history: tuple[Message, ...]) -> list[ModelMessage]:

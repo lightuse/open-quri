@@ -63,6 +63,12 @@ def _materials_section(result: MaterialSearchResult | None) -> str:
         f"another lecture as that of {lecture}."
         for lecture in result.missing_lectures
     ]
+    notes += [
+        f"{lecture} is outside the scope the student is studying, so its materials were not "
+        f"searched. Say that, do not say that {lecture} has no material, and suggest asking "
+        "without limiting the scope."
+        for lecture in result.out_of_scope_lectures
+    ]
     if not result.blocks:
         notes.append("No course material was found for this question. Say so clearly.")
         return "\n".join(notes)
